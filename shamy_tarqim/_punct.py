@@ -1,0 +1,220 @@
+"""The punctuation Arabic actually uses, and the spacing rules that go with it.
+
+Arabic has its own comma ``،``, semicolon ``؛`` and question mark ``؟``. Most text that is
+typed on a phone or pasted from a Latin document carries the ASCII ``;`` and ``?`` instead,
+and the Arabic comma is left as a Latin one. The two sets do not render the same: a Latin
+question mark inside an Arabic line reads as a mistake to any Arabic reader.
+
+This module converts between the two sets, but only where the punctuation sits next to Arabic
+text, so a line that is mostly English with one Arabic name in it keeps its own punctuation.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: The Arabic comma, semicolon and question mark.
+ARABIC_COMMA = "\u060c"
+ARABIC_SEMICOLON = "\u061b"
+ARABIC_QUESTION = "\u061f"
+
+#: Latin punctuation to its Arabic counterpart.
+TO_ARABIC = {",": ARABIC_COMMA, ";": ARABIC_SEMICOLON, "?": ARABIC_QUESTION}
+
+#: The same table, read the other way.
+TO_LATIN = {value: key for key, value in TO_ARABIC.items()}
+
+#: Punctuation that never takes a space before it, in either set.
+NO_SPACE_BEFORE = ",;?.:!%" + ARABIC_COMMA + ARABIC_SEMICOLON + ARABIC_QUESTION + "\u066a"
+
+#: Closing brackets, which also never take a space before them.
+CLOSERS = ")]}"
+
+#: Bracket and quote pairs, as (left, right). Used to check that they balance.
+PAIRS = {
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "\u00ab": "\u00bb",
+    "\u201c": "\u201d",
+    "\u2018": "\u2019",
+}
+
+#: The Unicode BidiMirroring counterparts for the bracket characters.
+MIRROR = {
+    "(": ")", ")": "(",
+    "[": "]", "]": "[",
+    "{": "}", "}": "{",
+    "<": ">", ">": "<",
+    "\u00ab": "\u00bb", "\u00bb": "\u00ab",
+    "\u2039": "\u203a", "\u203a": "\u2039",
+}
+
+_ARABIC_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def is_arabic(char: str) -> bool:
+    """True when ``char`` is an Arabic letter or mark."""
+    code = ord(char)
+    for low, high in _ARABIC_RANGES:
+        if low <= code <= high:
+            return True
+    return False
+
+
+def has_arabic(text: str) -> bool:
+    """True when ``text`` contains at least one Arabic character."""
+    return any(is_arabic(char) for char in text)
+
+
+def _neighbour_is_arabic(text: str, index: int) -> bool:
+    """True when Arabic text sits on either side of ``index``, spaces skipped."""
+    left = index - 1
+    while left >= 0 and text[left].isspace():
+        left -= 1
+    if left >= 0 and is_arabic(text[left]):
+        return True
+    right = index + 1
+    while right < len(text) and text[right].isspace():
+        right += 1
+    return right < len(text) and is_arabic(text[right])
+
+
+def to_arabic(text: str, require_arabic: bool = True) -> str:
+    """Replace Latin ``,`` ``;`` ``?`` with ``،`` ``؛`` ``؟``.
+
+    With ``require_arabic`` (the default) a mark is only replaced when Arabic text sits next
+    to it, so an English sentence keeps its own punctuation. Set it to ``False`` to convert
+    every one of them, which is what you want for text you already know is Arabic.
+    """
+    out = []
+    for index, char in enumerate(text):
+        replacement = TO_ARABIC.get(char)
+        if replacement is None or (require_arabic and not _neighbour_is_arabic(text, index)):
+            out.append(char)
+        else:
+            out.append(replacement)
+    return "".join(out)
+
+
+def to_latin(text: str, require_arabic: bool = True) -> str:
+    """Replace ``،`` ``؛`` ``؟`` with ``,`` ``;`` ``?``.
+
+    The mirror of :func:`to_arabic`, for text that is going into a Latin document or a
+    database column that only takes ASCII.
+    """
+    out = []
+    for index, char in enumerate(text):
+        replacement = TO_LATIN.get(char)
+        if replacement is None or (require_arabic and not _neighbour_is_arabic(text, index)):
+            out.append(char)
+        else:
+            out.append(replacement)
+    return "".join(out)
+
+
+_MARKS = NO_SPACE_BEFORE + CLOSERS
+_NO_SPACE_BEFORE_RE = re.compile(r"[ \t]+([%s])" % re.escape(_MARKS))
+_SPACE_AFTER_RE = re.compile(r"([%s])(?=[^\s%s])" % (re.escape(NO_SPACE_BEFORE), re.escape(_MARKS)))
+_RUNS_RE = re.compile(r"[ \t]{2,}")
+
+
+def fix_spacing(text: str) -> str:
+    """Tidy the spaces around punctuation, without touching the words.
+
+    Removes a space before punctuation or a closing bracket, puts exactly one space after
+    punctuation when something follows it, squeezes runs of spaces, and strips trailing
+    spaces at the end of each line. Newlines and the words themselves are left alone.
+    """
+    lines = []
+    for line in text.split("\n"):
+        line = line.rstrip()
+        line = _NO_SPACE_BEFORE_RE.sub(r"\1", line)
+        line = _SPACE_AFTER_RE.sub(r"\1 ", line)
+        line = _RUNS_RE.sub(" ", line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def mirror(text: str) -> str:
+    """Swap every bracket and angle quote for its mirror counterpart.
+
+    This is what you do to a string that was laid out in one direction and is being shown in
+    the other: the characters stay in place, but ``(`` becomes ``)`` so a right-to-left
+    rendering still reads as a bracket opening where it should.
+    """
+    return "".join(MIRROR.get(char, char) for char in text)
+
+
+def unbalanced(text: str) -> list:
+    """Return the brackets in ``text`` that have no partner, in the order they appear.
+
+    Each entry is a ``(index, char)`` pair. Nesting order is checked too, so ``([)]`` counts
+    as two problems rather than none.
+    """
+    stack = []
+    problems = []
+    closing = {value: key for key, value in PAIRS.items()}
+    for index, char in enumerate(text):
+        if char in PAIRS:
+            stack.append((index, char))
+        elif char in closing:
+            if stack and stack[-1][1] == closing[char]:
+                stack.pop()
+            else:
+                problems.append((index, char))
+    problems.extend(stack)
+    problems.sort()
+    return problems
+
+
+def problems(text: str) -> list:
+    """Report what is wrong with the punctuation in ``text``, without changing anything.
+
+    Returns a list of dicts with ``code``, ``index`` and a short ``message``. The codes are
+    ``latin-punctuation`` (an ASCII mark next to Arabic text), ``space-before-punctuation``,
+    ``missing-space-after-punctuation`` and ``unbalanced-bracket``.
+    """
+    found = []
+    for index, char in enumerate(text):
+        if char in TO_ARABIC and _neighbour_is_arabic(text, index):
+            found.append(
+                {
+                    "code": "latin-punctuation",
+                    "index": index,
+                    "message": "use %r instead of %r next to Arabic text" % (TO_ARABIC[char], char),
+                }
+            )
+        if char in NO_SPACE_BEFORE and index and text[index - 1] == " ":
+            found.append(
+                {
+                    "code": "space-before-punctuation",
+                    "index": index,
+                    "message": "no space before %r" % char,
+                }
+            )
+        if char in NO_SPACE_BEFORE and index + 1 < len(text):
+            nxt = text[index + 1]
+            if not nxt.isspace() and nxt not in NO_SPACE_BEFORE + CLOSERS:
+                found.append(
+                    {
+                        "code": "missing-space-after-punctuation",
+                        "index": index,
+                        "message": "a space belongs after %r" % char,
+                    }
+                )
+    for index, char in unbalanced(text):
+        found.append(
+            {
+                "code": "unbalanced-bracket",
+                "index": index,
+                "message": "%r has no partner" % char,
+            }
+        )
+    found.sort(key=lambda item: (item["index"], item["code"]))
+    return found
+
+
+def fix(text: str, require_arabic: bool = True) -> str:
+    """Convert the punctuation next to Arabic text and tidy the spacing around it."""
+    return fix_spacing(to_arabic(text, require_arabic=require_arabic))

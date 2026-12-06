@@ -1,0 +1,246 @@
+"""Tests for the Arabic punctuation, the spacing rules and the checker."""
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+import shamy_tarqim
+from shamy_tarqim import (
+    ARABIC_COMMA,
+    ARABIC_QUESTION,
+    ARABIC_SEMICOLON,
+    fix,
+    fix_spacing,
+    has_arabic,
+    is_arabic,
+    mirror,
+    problems,
+    to_arabic,
+    to_latin,
+    unbalanced,
+)
+
+ENV = dict(os.environ, PYTHONIOENCODING="utf-8")
+
+
+def _run(*args, **kwargs):
+    """Run the CLI as UTF-8 in both directions, whatever the platform default is."""
+    kwargs.pop("text", None)
+    return subprocess.run(*args, env=ENV, encoding="utf-8", errors="replace", **kwargs)
+
+
+# --- the marks -------------------------------------------------------------
+
+
+def test_the_arabic_marks_are_the_documented_code_points():
+    assert ARABIC_COMMA == "\u060c"
+    assert ARABIC_SEMICOLON == "\u061b"
+    assert ARABIC_QUESTION == "\u061f"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("\u0645\u0631\u062d\u0628\u0627, \u0643\u064a\u0641", "مرحبا، كيف"),
+        ("\u0644\u0627\u061f \u0644\u0645\u0627\u0630\u0627;", "لا؟ لماذا؛"),
+        ("\u0623\u0643\u0644, \u0634\u0631\u0628, \u0646\u0627\u0645", "أكل، شرب، نام"),
+    ],
+)
+def test_a_latin_mark_next_to_arabic_text_is_replaced(text, expected):
+    assert to_arabic(text) == expected
+
+
+def test_english_punctuation_is_left_alone():
+    line = "hello, world; is it?"
+    assert to_arabic(line) == line
+
+
+def test_an_english_sentence_keeps_the_commas_between_its_own_words():
+    line = "he said hello, and left \u0645\u0631\u062d\u0628\u0627"
+    assert to_arabic(line) == line
+
+
+def test_a_mark_right_after_an_arabic_word_converts_even_mid_sentence():
+    # The rule is adjacency, not the language of the whole line.
+    assert to_arabic("he said \u0645\u0631\u062d\u0628\u0627, and left") == "he said مرحبا، and left"
+
+
+def test_every_mark_can_be_converted_when_the_language_is_known():
+    assert to_arabic("a, b; c?", require_arabic=False) == "a، b؛ c؟"
+
+
+def test_the_conversion_goes_back_the_other_way():
+    assert to_latin("\u0645\u0631\u062d\u0628\u0627\u060c \u0643\u064a\u0641 \u062d\u0627\u0644\u0643\u061f") == "مرحبا, كيف حالك?"
+
+
+def test_a_round_trip_returns_the_original():
+    line = "قال: أنا بخير, شكرا; وأنت?"
+    assert to_latin(to_arabic(line)) == line
+
+
+def test_a_mark_at_the_start_of_arabic_text_converts():
+    assert to_arabic("?\u0645\u0631\u062d\u0628\u0627") == "؟مرحبا"
+
+
+# --- spacing ---------------------------------------------------------------
+
+
+def test_a_space_before_punctuation_is_removed():
+    assert fix_spacing("مرحبا ، كيف") == "مرحبا، كيف"
+
+
+def test_a_missing_space_after_punctuation_is_added():
+    assert fix_spacing("مرحبا،كيف") == "مرحبا، كيف"
+
+
+def test_runs_of_spaces_are_squeezed():
+    assert fix_spacing("مرحبا    كيف") == "مرحبا كيف"
+
+
+def test_a_space_before_a_closing_bracket_is_removed():
+    assert fix_spacing("(نص )") == "(نص)"
+
+
+def test_lines_are_kept_and_trailing_spaces_stripped():
+    assert fix_spacing("سطر   \nسطر تاني") == "سطر\nسطر تاني"
+
+
+def test_spacing_changes_no_mark_only_the_space():
+    assert fix_spacing("مرحبا , كيف") == "مرحبا, كيف"
+
+
+def test_fix_does_both():
+    assert fix("مرحبا , كيف حالك ?") == "مرحبا، كيف حالك؟"
+
+
+def test_fix_leaves_clean_text_alone():
+    line = "أهلا بكم، كيف حالكم؟"
+    assert fix(line) == line
+
+
+def test_fix_does_not_eat_a_sentence_final_period():
+    assert fix("انتهى الكلام .") == "انتهى الكلام."
+
+
+# --- mirroring and brackets ------------------------------------------------
+
+
+def test_brackets_mirror_for_the_other_direction():
+    assert mirror("(a) [b] {c}") == ")a( ]b[ }c{"
+
+
+def test_angle_quotes_mirror_too():
+    assert mirror("\u00ab\u0646\u0635\u00bb") == "»نص«"
+
+
+def test_text_without_brackets_is_unchanged_by_mirroring():
+    assert mirror("مرحبا بكم") == "مرحبا بكم"
+
+
+def test_a_balanced_line_has_no_bracket_problem():
+    assert unbalanced("(a [b] c) «d»") == []
+
+
+def test_an_unclosed_bracket_is_reported_with_its_position():
+    assert unbalanced("(a") == [(0, "(")]
+
+
+def test_a_mismatched_pair_is_reported():
+    assert unbalanced("([)]") == [(0, "("), (2, ")")]
+
+
+# --- the checker -----------------------------------------------------------
+
+
+def test_a_latin_mark_next_to_arabic_is_reported():
+    codes = [item["code"] for item in problems("مرحبا, كيف")]
+    assert "latin-punctuation" in codes
+
+
+def test_a_space_before_punctuation_is_reported():
+    codes = [item["code"] for item in problems("مرحبا ، كيف")]
+    assert "space-before-punctuation" in codes
+
+
+def test_a_missing_space_after_punctuation_is_reported():
+    codes = [item["code"] for item in problems("مرحبا،كيف")]
+    assert "missing-space-after-punctuation" in codes
+
+
+def test_a_clean_line_reports_nothing():
+    assert problems("أهلا بكم، كيف حالكم؟") == []
+
+
+def test_findings_carry_an_index_and_a_message():
+    found = problems("مرحبا, كيف")
+    assert found
+    for item in found:
+        assert isinstance(item["index"], int)
+        assert item["message"]
+
+
+# --- language detection ----------------------------------------------------
+
+
+def test_arabic_letters_are_recognised():
+    assert is_arabic("\u0645")
+    assert not is_arabic("m")
+    assert has_arabic("\u0645\u0631\u062d\u0628\u0627")
+    assert not has_arabic("hello")
+
+
+# --- the package -----------------------------------------------------------
+
+
+def test_the_docstring_examples_run():
+    import doctest
+
+    failures = doctest.testmod(shamy_tarqim)
+    assert failures.failed == 0
+
+
+def test_the_version_is_declared():
+    assert shamy_tarqim.__version__ == "0.1.0"
+
+
+# --- command line ----------------------------------------------------------
+
+
+def test_the_cli_fixes_by_default():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "\u0645\u0631\u062d\u0628\u0627 , \u0643\u064a\u0641"], capture_output=True, check=True)
+    assert out.stdout.strip() == "مرحبا، كيف"
+
+
+def test_the_cli_converts_to_latin():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "--to-latin", "\u0645\u0631\u062d\u0628\u0627\u060c"], capture_output=True, check=True)
+    assert out.stdout.strip() == "مرحبا,"
+
+
+def test_the_cli_mirrors():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "--mirror", "(a)"], capture_output=True, check=True)
+    assert out.stdout.strip() == ")a("
+
+
+def test_check_exits_zero_on_clean_text():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "--check", "أهلا بكم، كيف حالكم؟"], capture_output=True)
+    assert out.returncode == 0
+    assert out.stdout.strip() == ""
+
+
+def test_check_exits_one_and_names_the_problem():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "--check", "مرحبا, كيف"], capture_output=True)
+    assert out.returncode == 1
+    assert "latin-punctuation" in out.stdout
+
+
+def test_check_can_print_json():
+    out = _run([sys.executable, "-m", "shamy_tarqim", "--check", "--json", "مرحبا, كيف"], capture_output=True)
+    assert out.returncode == 1
+    assert '"code"' in out.stdout
+
+
+def test_the_cli_reads_standard_input():
+    out = _run([sys.executable, "-m", "shamy_tarqim"], input="\u0645\u0631\u062d\u0628\u0627 , \u0643\u064a\u0641\n", capture_output=True, check=True)
+    assert out.stdout.strip() == "مرحبا، كيف"

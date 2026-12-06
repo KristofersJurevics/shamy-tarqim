@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shamy-tarqim"
+version = "0.1.0"
+description = "Arabic punctuation and the spacing around it: convert the marks next to Arabic text, tidy the spaces, and report what is wrong. Pure Python."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Omar Elshamy" }]
+requires-python = ">=3.8"
+keywords = ["arabic", "punctuation", "comma", "question-mark", "rtl", "i18n", "text", "linter"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Natural Language :: Arabic",
+    "Topic :: Text Processing :: Linguistic",
+]
+
+[project.urls]
+Homepage = "https://github.com/omarelshamy25x/shamy-tarqim"
+Source = "https://github.com/omarelshamy25x/shamy-tarqim"
+Issues = "https://github.com/omarelshamy25x/shamy-tarqim/issues"
+
+[project.scripts]
+shamy-tarqim = "shamy_tarqim.__main__:main"
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["shamy_tarqim"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
