@@ -22,9 +22,13 @@ Pure Python, no dependencies, no network. Python 3.8 and up.
 
 ## Install
 
+Not on PyPI yet. Install it from the repository:
+
 ```
-pip install shamy-tarqim
+pip install git+https://github.com/omarelshamy25x/shamy-tarqim.git
 ```
+
+Or clone it and `pip install -e .`. The PyPI name `shamy-tarqim` is not published yet, so `pip install shamy-tarqim` fails until the first release.
 
 ## What it does
 
