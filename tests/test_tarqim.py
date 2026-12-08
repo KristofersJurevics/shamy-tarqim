@@ -103,6 +103,37 @@ def test_a_space_before_a_closing_bracket_is_removed():
     assert fix_spacing("(نص )") == "(نص)"
 
 
+@pytest.mark.parametrize("opening,closing", list(zip("([{<«“‘", ")]}>»”’")))
+@pytest.mark.parametrize("space", [" ", "\t", " \t "])
+def test_space_after_an_opening_bracket_is_removed_and_reported(opening, closing, space):
+    text = opening + space + "نص تاني" + closing
+    assert fix_spacing(text) == opening + "نص تاني" + closing
+    assert problems(text) == [{
+        "code": "space-after-opening-bracket",
+        "index": 0,
+        "message": "no space after %r" % opening,
+    }]
+
+
+def test_opening_bracket_spacing_examples():
+    assert fix_spacing("( نص )") == "(نص)"
+    assert fix_spacing("نص [ نص ]") == "نص [نص]"
+    assert [item["code"] for item in problems("( نص )")] == ["space-after-opening-bracket"]
+
+
+def test_opening_bracket_rule_preserves_internal_spaces_and_newlines():
+    assert fix_spacing("(نص تاني)\n[نص تاني]") == "(نص تاني)\n[نص تاني]"
+    assert problems("(نص تاني)\n[نص تاني]") == []
+    assert problems("( \nنص)") == []
+
+
+def test_cli_check_reports_space_after_an_opening_bracket():
+    result = _run([sys.executable, "-m", "shamy_tarqim", "--check", "--json", "( نص )"],
+                  capture_output=True)
+    assert result.returncode == 1
+    assert "space-after-opening-bracket" in result.stdout
+
+
 def test_lines_are_kept_and_trailing_spaces_stripped():
     assert fix_spacing("سطر   \nسطر تاني") == "سطر\nسطر تاني"
 

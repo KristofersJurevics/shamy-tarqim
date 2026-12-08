@@ -44,7 +44,8 @@ spaces. Newlines and words are untouched.
 
 `problems(text)` reports what is wrong without changing anything, as a list of dicts with
 `code`, `index` and `message`. Codes are `latin-punctuation`,
-`space-before-punctuation`, `missing-space-after-punctuation` and `unbalanced-bracket`. It is
+`space-before-punctuation`, `missing-space-after-punctuation`, `space-after-opening-bracket`
+and `unbalanced-bracket`. It is
 what the `--check` flag prints, and it exits 1 when it finds something, so it works in CI.
 
 `unbalanced(text)` and `mirror(text)` handle brackets: the first finds the ones without a
